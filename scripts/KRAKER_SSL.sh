@@ -17,7 +17,7 @@ setup_protocol() {
 
     # 1. Liberar puerto 443 (donde escucha el Gateway)
     echo -e "${YELLOW}[*] Liberando puerto 443 y deteniendo conflictos...${NC}"
-    systemctl stop apache2 nginx xray stunnel4 > /dev/null 2>&1
+    systemctl stop apache2 nginx xray stunnel4 kraker-stunnel > /dev/null 2>&1
     fuser -k 443/tcp > /dev/null 2>&1
     sleep 1
     
@@ -59,6 +59,7 @@ setup_protocol() {
     echo -e "${YELLOW}[*] Configurando Stunnel4 Nativo...${NC}"
     mkdir -p /etc/stunnel
     cat <<EOF > /etc/stunnel/kraker.conf
+foreground = yes
 pid = /var/run/stunnel-kraker.pid
 cert = /etc/ws_ssl/server.crt
 key = /etc/ws_ssl/server.key
@@ -71,7 +72,28 @@ socket = r:TCP_NODELAY=1
 accept = 443
 connect = 127.0.0.1:$TARGET_PORT
 EOF
-    stunnel4 /etc/stunnel/kraker.conf
+    # FIX: Stunnel como servicio systemd (autoarranque + auto-reinicio).
+    # Antes se lanzaba a mano y moría con cada purga/reinicio, dejando el
+    # puerto 443 caído hasta que el watchdog lo repusiera.
+    local STUNNEL_BIN=$(command -v stunnel4 || echo /usr/bin/stunnel4)
+    cat << SVCEOF > /etc/systemd/system/kraker-stunnel.service
+[Unit]
+Description=KRAKER MASTER - SSL Gateway (Stunnel4)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=$STUNNEL_BIN /etc/stunnel/kraker.conf
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
+SVCEOF
+    systemctl daemon-reload
+    systemctl enable kraker-stunnel > /dev/null 2>&1
+    systemctl restart kraker-stunnel > /dev/null 2>&1
     
     sleep 2
     if netstat -tunlp | grep -q ":443 "; then
@@ -87,6 +109,10 @@ EOF
 stop_protocol() {
     msg_header "SSL GATEWAY STOP"
     # screen -X -S "kraker_ssl" quit > /dev/null 2>&1
+    # FIX: primero se detiene el servicio systemd (si está instalado)
+    if [[ -f /etc/systemd/system/kraker-stunnel.service ]]; then
+        systemctl stop kraker-stunnel > /dev/null 2>&1
+    fi
     if [ -f /var/run/stunnel-kraker.pid ]; then
         kill $(cat /var/run/stunnel-kraker.pid) > /dev/null 2>&1
         rm -f /var/run/stunnel-kraker.pid

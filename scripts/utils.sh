@@ -13,6 +13,9 @@ WHITE='\033[1;37m'
 GRAY='\033[0;90m'
 NC='\033[0m'
 
+# Directorio real de los scripts del panel (donde vive este archivo)
+KRAKER_SCRIPTS_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
 # Simbología de Élite
 ON="${GREEN}●${NC}"
 OFF="${RED}○${NC}"
@@ -121,27 +124,42 @@ clean_vps_ram() {
 }
 
 purge_ghost_sessions() {
-    # 🏁 PURGADO DE SESIONES FANTASMA (LIBERAR CPU)
-    # Matar procesos de protocolos que no tienen usuarios reales (sockets muertos)
-    systemctl restart dropbear > /dev/null 2>&1
-    systemctl restart stunnel4 > /dev/null 2>&1
-    # Liberar RAM en cascada
+    # 🏁 PURGADO DE SESIONES FANTASMA (SIN REINICIAR SERVICIOS)
+    # ⚠️ FIX: antes aquí se hacía `systemctl restart dropbear` y
+    # `systemctl restart stunnel4`, lo que desconectaba a TODOS los
+    # clientes cada 30 minutos. Ahora solo se eliminan los procesos
+    # de sesión (dropbear/sshd) que ya no tienen ningún socket abierto.
+    local pid sockets
+    for pid in $(ps -eo pid=,comm= 2>/dev/null | awk '$2 == "dropbear" || $2 == "sshd" {print $1}'); do
+        sockets=$(ls -l /proc/"$pid"/fd 2>/dev/null | grep -c socket)
+        if [[ "$sockets" -eq 0 ]]; then
+            kill -9 "$pid" > /dev/null 2>&1
+        fi
+    done
+    # Liberar RAM en cascada (solo caché del kernel, nunca servicios)
     clean_vps_ram
 }
 
 setup_auto_clean() {
-    # Programar Limpieza RAM cada 2 Horas
-    if ! crontab -l | grep -q "clean_vps_ram"; then
-        (crontab -l 2>/dev/null; echo "0 */2 * * * /usr/bin/kraker --ram-clean > /dev/null 2>&1") | crontab -
-    fi
-    # Programar Purgado Sesiones Fantasma (CPU) cada 30 Minutos para bajar del 500%
-    if ! crontab -l | grep -q "purge_ghost_sessions"; then
-        (crontab -l 2>/dev/null; echo "*/30 * * * * /usr/bin/kraker --cpu-clean > /dev/null 2>&1") | crontab -
-    fi
-    # Programar Bloqueo y Destrucción de Cuentas Expiradas (Diario 06:00 AM)
-    if ! crontab -l | grep -q "auto_clean"; then
-        (crontab -l 2>/dev/null; echo "0 6 * * * /usr/bin/bash /etc/kraker/scripts/KRAKER_System.sh auto_clean > /dev/null 2>&1") | crontab -
-    fi
+    # ⚠️ FIX: los guards viejos ("clean_vps_ram"/"purge_ghost_sessions") nunca
+    # coincidían con el texto real de las líneas del cron, así que CADA vez que
+    # se abría el panel se añadían copias nuevas de --ram-clean/--cpu-clean
+    # (crons duplicados = múltiples reinicios de servicios a la vez).
+    # Ahora se limpian las líneas viejas/duplicadas y queda UNA sola de cada una.
+
+    # Limpieza RAM cada 2 Horas (una sola copia)
+    crontab -l 2>/dev/null | grep -v -- "--ram-clean" | crontab - 2>/dev/null || true
+    (crontab -l 2>/dev/null; echo "0 */2 * * * /usr/bin/kraker --ram-clean > /dev/null 2>&1") | crontab -
+
+    # Purgado de Sesiones Fantasma cada 30 Minutos (una sola copia)
+    crontab -l 2>/dev/null | grep -v -- "--cpu-clean" | crontab - 2>/dev/null || true
+    (crontab -l 2>/dev/null; echo "*/30 * * * * /usr/bin/kraker --cpu-clean > /dev/null 2>&1") | crontab -
+
+    # Destrucción de Cuentas Expiradas (Diario 06:00 AM)
+    # FIX de ruta: el repo vive en /root/kraker_master (ver install.sh);
+    # la ruta vieja /etc/kraker/scripts/ no existía y la limpieza NUNCA corría.
+    crontab -l 2>/dev/null | grep -v "KRAKER_System.sh auto_clean" | crontab - 2>/dev/null || true
+    (crontab -l 2>/dev/null; echo "0 6 * * * /usr/bin/bash \"$KRAKER_SCRIPTS_DIR/KRAKER_System.sh\" auto_clean > /dev/null 2>&1") | crontab -
 }
 
 get_active_users() {
@@ -183,19 +201,41 @@ setup_kraker_banner() {
 EOF
     
     # 1. Configurar SSH para usar este Banner
-    sed -i 's|^#Banner none|Banner /etc/kraker_banner|g' /etc/ssh/sshd_config
-    sed -i 's|^Banner.*|Banner /etc/kraker_banner|g' /etc/ssh/sshd_config
-    systemctl restart ssh > /dev/null 2>&1
-    
+    # ⚠️ FIX: antes se hacía `systemctl restart ssh` EN CADA apertura del
+    # panel, lo que desconectaba a todos los clientes SSH/SSL al instante.
+    # Ahora solo se reinicia si la configuración realmente cambió.
+    if [[ -f /etc/ssh/sshd_config ]]; then
+        if grep -qE '^Banner[[:space:]]+/etc/kraker_banner' /etc/ssh/sshd_config; then
+            : # Ya configurado: NO se toca sshd
+        else
+            sed -i 's|^#Banner none|Banner /etc/kraker_banner|g' /etc/ssh/sshd_config
+            sed -i 's|^Banner.*|Banner /etc/kraker_banner|g' /etc/ssh/sshd_config
+            grep -qE '^Banner[[:space:]]+/etc/kraker_banner' /etc/ssh/sshd_config || echo "Banner /etc/kraker_banner" >> /etc/ssh/sshd_config
+            systemctl restart ssh > /dev/null 2>&1
+        fi
+    fi
+
     # 2. Configurar Dropbear (Resolución del bug en Ubuntu 24.04+)
+    # ⚠️ FIX: igual que SSH, solo se reinicia si hubo cambios reales.
     if [[ -f /etc/default/dropbear ]]; then
-        sed -i 's|^DROPBEAR_BANNER=.*|DROPBEAR_BANNER="/etc/kraker_banner"|g' /etc/default/dropbear
+        local DB_CHANGED=0
+        if ! grep -q '^DROPBEAR_BANNER="/etc/kraker_banner"' /etc/default/dropbear; then
+            if grep -q '^DROPBEAR_BANNER=' /etc/default/dropbear; then
+                sed -i 's|^DROPBEAR_BANNER=.*|DROPBEAR_BANNER="/etc/kraker_banner"|g' /etc/default/dropbear
+            else
+                echo 'DROPBEAR_BANNER="/etc/kraker_banner"' >> /etc/default/dropbear
+            fi
+            DB_CHANGED=1
+        fi
         # Ubuntu 24.04 a veces ignora DROPBEAR_BANNER, inyectamos '-b' en EXTRA_ARGS directamente si no existe
         if grep -q "DROPBEAR_EXTRA_ARGS=" /etc/default/dropbear && ! grep -q "\-b /etc/kraker_banner" /etc/default/dropbear; then
             sed -i 's|DROPBEAR_EXTRA_ARGS="\(.*\)"|DROPBEAR_EXTRA_ARGS="\1 -b /etc/kraker_banner"|g' /etc/default/dropbear
             sed -i "s|DROPBEAR_EXTRA_ARGS='\(.*\)'|DROPBEAR_EXTRA_ARGS='\1 -b /etc/kraker_banner'|g" /etc/default/dropbear
+            DB_CHANGED=1
         fi
-        systemctl restart dropbear > /dev/null 2>&1
+        if [[ $DB_CHANGED -eq 1 ]]; then
+            systemctl restart dropbear > /dev/null 2>&1
+        fi
     fi
 }
 

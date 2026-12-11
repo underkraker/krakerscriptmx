@@ -39,7 +39,10 @@ check_and_restart "SSH Server" "pgrep -x sshd" "systemctl restart ssh"
 #         screen -dmS SSL_Gateway python3 "$SOURCE_DIR/KRAKER_SSL_Gateway.py" "$LPORT" "/etc/ws_ssl/server.crt" "/etc/ws_ssl/server.key" "127.0.0.1" "$BPORT"
 #     fi
 # fi
-check_and_restart "Stunnel4 SSL Gateway" "pgrep -x stunnel4" "stunnel4 /etc/stunnel/kraker.conf"
+# FIX: se verifica el PUERTO 443 (no el proceso) porque puede haber un
+# stunnel4 corriendo con la config equivocada y el gateway caído. Y se
+# usa el servicio systemd kraker-stunnel si está instalado.
+check_and_restart "Stunnel4 SSL Gateway (443)" "ss -tln | grep -q ':443 '" "if [[ -f /etc/systemd/system/kraker-stunnel.service ]]; then systemctl restart kraker-stunnel; else stunnel4 /etc/stunnel/kraker.conf; fi"
 
 # 5. BadVPN (UDP Gaming) - Modern Systemd Monitoring
 if systemctl is-active --quiet kraker-udp; then
@@ -48,11 +51,6 @@ else
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [!] UDP GAMING (systemd) CAÍDO. Restaurando..." >> $LOG_FILE
     systemctl restart kraker-udp >> $LOG_FILE 2>&1
     
-    # Fallback por si el servicio no existe o falla catastróficamente
-    if ! systemctl is-active --quiet kraker-udp; then
-        if ! pgrep -x badvpn-udpgw > /dev/null 2>&1; then
-             echo "[$(date '+%Y-%m-%d %H:%M:%S')] [!] EMERGENCIA: Reiniciando binario BadVPN directamente..." >> $LOG_FILE
-             screen -dmS UDP_Gaming badvpn-udpgw --listen-addr 0.0.0.0:7300 --max-clients 500
-        fi
-    fi
+    # FIX: se eliminó el fallback en screen (puerto 7300): peleaba con el
+    # servicio systemd y provocaba crash-loop y desconexiones del gaming.
 fi

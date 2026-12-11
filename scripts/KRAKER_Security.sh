@@ -13,9 +13,9 @@ install_deps fail2ban iptables ufw
 cat << EOF > /etc/fail2ban/jail.local
 [DEFAULT]
 ignoreip = 127.0.0.1/8
-bantime  = 3600
+bantime  = 1800
 findtime  = 600
-maxretry = 3
+maxretry = 6
 banaction = iptables-multiport
 
 [sshd]
@@ -28,7 +28,7 @@ backend = %(sshd_backend)s
 enabled = true
 port     = 22,80,143,442
 logpath  = /var/log/auth.log
-maxretry = 3
+maxretry = 6
 EOF
 
 echo -e "${YELLOW}[*] Reiniciando servicio de seguridad...${NC}"
@@ -36,6 +36,6 @@ systemctl restart fail2ban > /dev/null 2>&1
 systemctl enable fail2ban > /dev/null 2>&1
 
 echo -e "${GREEN}✔ ESCUDO FAIL2BAN ACTIVADO EXITOSAMENTE!${NC}"
-echo -e "${CYAN}Cualquier atacante que falle 3 contraseñas seguidas en ssh/dropbear será bloqueado por 1 hora.${NC}"
+echo -e "${CYAN}Cualquier atacante que falle 6 contraseñas seguidas en ssh/dropbear será bloqueado por 30 minutos.${NC}"
 echo -e "${BARRA}"
 sleep 3

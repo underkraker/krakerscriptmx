@@ -22,10 +22,10 @@ net.ipv4.tcp_fin_timeout = 15
 net.core.default_qdisc = fq_codel
 
 # Buffers de red optimizados para Gaming UDP
-net.core.rmem_default = 524288
-net.core.rmem_max = 2097152
-net.core.wmem_default = 524288
-net.core.wmem_max = 2097152
+net.core.rmem_default = 262144
+net.core.rmem_max = 262144
+net.core.wmem_default = 262144
+net.core.wmem_max = 262144
 EOF
     sysctl --system > /dev/null 2>&1
     echo -e "${GREEN}[✔] Kernel Tuneado para Gaming v4.0 con éxito.${NC}"
@@ -97,9 +97,8 @@ RestartSec=3
 StandardOutput=append:/var/log/kraker-udp.log
 StandardError=append:/var/log/kraker-udp.log
 LimitNOFILE=65535
-Nice=-20
-CPUSchedulingPolicy=fifo
-CPUSchedulingPriority=99
+# FIX: sin prioridad de tiempo real (FIFO 99 congelaba el VPS completo
+# y desconectaba a todos los protocolos a la vez)
 
 [Install]
 WantedBy=multi-user.target
