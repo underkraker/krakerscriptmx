@@ -158,7 +158,7 @@ setup_auto_clean() {
     # Destrucción de Cuentas Expiradas (Diario 06:00 AM)
     # FIX de ruta: el repo vive en /root/kraker_master (ver install.sh);
     # la ruta vieja /etc/kraker/scripts/ no existía y la limpieza NUNCA corría.
-    crontab -l 2>/dev/null | grep -v "KRAKER_System.sh auto_clean" | crontab - 2>/dev/null || true
+    crontab -l 2>/dev/null | grep -v "KRAKER_System.sh" | crontab - 2>/dev/null || true
     (crontab -l 2>/dev/null; echo "0 6 * * * /usr/bin/bash \"$KRAKER_SCRIPTS_DIR/KRAKER_System.sh\" auto_clean > /dev/null 2>&1") | crontab -
 }
 

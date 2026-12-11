@@ -59,7 +59,8 @@ install_badvpn() {
         mkdir build && cd build
         # Parche de compatibilidad extrema para Ubuntu 24.04
         cmake .. -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_UDPGW=1 \
-                 -DCMAKE_C_FLAGS="-Wno-error" -DCMAKE_CXX_FLAGS="-Wno-error"
+                 -DCMAKE_C_FLAGS="-Wno-error" -DCMAKE_CXX_FLAGS="-Wno-error" \
+                 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         make install
         
         if [[ -s /usr/local/bin/badvpn-udpgw ]]; then
